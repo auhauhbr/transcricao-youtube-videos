@@ -38,12 +38,6 @@ class AccountController extends Controller
         }
         $user->save();
 
-        if ($emailChanged) {
-            $user->sendEmailVerificationNotification();
-
-            return redirect()->route('verification.notice')->with('status', 'verification-link-sent');
-        }
-
         return back()->with('status', 'profile-updated');
     }
 

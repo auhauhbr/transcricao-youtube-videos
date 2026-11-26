@@ -11,13 +11,11 @@ use App\Models\User;
 use App\Models\UserTranscript;
 use App\Models\Video;
 use App\Transcript\Providers\FakeTranscriptProvider;
-use Illuminate\Auth\Notifications\VerifyEmail;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Queue;
-use Illuminate\Support\Facades\URL;
 use Inertia\Testing\AssertableInertia as Assert;
 
 uses(RefreshDatabase::class);
@@ -39,6 +37,7 @@ function useAuthGuestBrowser($test, string $character = 'g'): void
 }
 
 test('registration validates creates hashes authenticates and adopts the current guest extraction without duplication', function () {
+    Notification::fake();
     useAuthGuestBrowser($this);
     $this->post(route('transcripts.extract'), [
         'video_url' => 'https://youtu.be/dQw4w9WgXcQ',
@@ -66,7 +65,11 @@ test('registration validates creates hashes authenticates and adopts the current
     $response->assertRedirect(route('home'));
     $this->assertAuthenticatedAs($user);
 
-    expect($user->email)->toBe('maria@example.com')
+    Notification::assertNothingSent();
+    $this->get(route('library.index'))->assertOk();
+
+    expect($user->email_verified_at)->toBeNull()
+        ->and($user->email)->toBe('maria@example.com')
         ->and(Hash::check('password-seguro', $user->password))->toBeTrue()
         ->and($extraction->refresh()->user_id)->toBe($user->getKey())
         ->and($extraction->guest_usage_id)->not->toBeNull()
@@ -76,7 +79,8 @@ test('registration validates creates hashes authenticates and adopts the current
         ->and(Extraction::query()->count())->toBe(1)
         ->and(Video::query()->count())->toBe(1)
         ->and(Transcript::query()->count())->toBe(1);
-    expect(UserTranscript::query()->where('user_id', $user->getKey())->count())->toBe(1);
+    $item = UserTranscript::query()->where('user_id', $user->getKey())->sole();
+    $this->get(route('library.workspace', $item))->assertOk();
     Queue::assertPushed(ExtractTranscriptJob::class, 1);
 });
 
@@ -135,7 +139,7 @@ test('login regenerates authentication and adopts only extractions from the curr
 });
 
 test('login without previous guest usage performs a no-op claim without creating a ledger', function () {
-    $user = User::factory()->create([
+    $user = User::factory()->unverified()->create([
         'email' => 'sem-uso@example.com',
         'password' => 'password-seguro',
     ]);
@@ -148,6 +152,7 @@ test('login without previous guest usage performs a no-op claim without creating
     ])->assertRedirect(route('home'));
 
     $this->assertAuthenticatedAs($user);
+    $this->get(route('library.index'))->assertOk();
     expect(GuestUsage::query()->count())->toBe(0);
 });
 
@@ -286,11 +291,12 @@ test('account is protected and allows profile and password updates', function ()
             ->missing('auth.user.id')
             ->missing('auth.user.email'));
 
-    $this->patch(route('account.profile'), [
+    $this->from(route('account.show'))->patch(route('account.profile'), [
         'name' => 'Nome Atualizado',
         'email' => 'AFTER@EXAMPLE.COM',
-    ])->assertRedirect(route('verification.notice'))->assertSessionHas('status', 'verification-link-sent');
-    Notification::assertSentTo($user, VerifyEmail::class);
+    ])->assertRedirect(route('account.show'))->assertSessionHas('status', 'profile-updated');
+    Notification::assertNothingSent();
+    $this->get(route('library.index'))->assertOk();
 
     $this->put(route('account.password'), [
         'current_password' => 'old-password',
@@ -302,72 +308,6 @@ test('account is protected and allows profile and password updates', function ()
         ->and($user->email)->toBe('after@example.com')
         ->and($user->email_verified_at)->toBeNull()
         ->and(Hash::check('new-password', $user->password))->toBeTrue();
-});
-
-test('traditional registration requires email verification before private library access', function () {
-    Notification::fake();
-
-    $this->post(route('register'), [
-        'name' => 'Email Pendente',
-        'email' => 'pending@example.com',
-        'password' => 'password-seguro',
-        'password_confirmation' => 'password-seguro',
-    ])->assertRedirect(route('home'));
-
-    $user = User::query()->sole();
-    expect($user->email_verified_at)->toBeNull();
-    Notification::assertSentTo($user, VerifyEmail::class);
-
-    $this->actingAs($user)->get(route('library.index'))->assertRedirect(route('verification.notice'));
-    $verificationUrl = URL::temporarySignedRoute('verification.verify', now()->addMinutes(10), [
-        'id' => $user->getKey(),
-        'hash' => sha1($user->email),
-    ]);
-    $this->actingAs($user)->get($verificationUrl)->assertRedirect(route('library.index'));
-
-    expect($user->refresh()->hasVerifiedEmail())->toBeTrue();
-    $this->actingAs($user)->get(route('library.index'))->assertOk();
-});
-
-test('email verification notification is localized and keeps a signed verification URL', function () {
-    $user = User::factory()->unverified()->create();
-    $message = (new VerifyEmail)->toMail($user);
-
-    expect($message->subject)->toBe('Confirme seu endereço de e-mail')
-        ->and($message->greeting)->toBe('Olá!')
-        ->and($message->actionText)->toBe('Verificar endereço de e-mail')
-        ->and($message->actionUrl)->toContain('signature=')
-        ->and($message->introLines)->toBe(['Clique no botão abaixo para confirmar seu endereço de e-mail no Transcrev.'])
-        ->and($message->outroLines)->toBe(['Se você não criou uma conta no Transcrev, nenhuma ação adicional é necessária.'])
-        ->and($message->salutation)->toBe("Atenciosamente,\nTranscrev");
-});
-
-test('unverified users can resend verification and altered links cannot verify them', function () {
-    Notification::fake();
-    $user = User::factory()->unverified()->create();
-
-    $this->actingAs($user)->post(route('verification.send'))
-        ->assertRedirect()
-        ->assertSessionHas('status', 'verification-link-sent');
-    Notification::assertSentTo($user, VerifyEmail::class);
-
-    $invalidUrl = URL::temporarySignedRoute('verification.verify', now()->addMinutes(10), [
-        'id' => $user->getKey(),
-        'hash' => sha1('altered@example.com'),
-    ]);
-    $this->actingAs($user)->get($invalidUrl)->assertForbidden();
-
-    expect($user->refresh()->email_verified_at)->toBeNull();
-});
-
-test('already verified users do not receive another verification notification', function () {
-    Notification::fake();
-    $user = User::factory()->create();
-
-    $this->actingAs($user)->post(route('verification.send'))->assertRedirect(route('library.index'));
-
-    Notification::assertNothingSent();
-    $this->actingAs($user)->get(route('library.index'))->assertOk();
 });
 
 test('registration does not disclose whether an email is already registered', function () {
