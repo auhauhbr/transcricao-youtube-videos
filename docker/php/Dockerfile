@@ -51,7 +51,7 @@ RUN apk add --no-cache nginx supervisor \
     && mkdir -p /run/nginx \
     && rm -f /etc/nginx/http.d/default.conf
 
-COPY docker/nginx/northflank.conf /etc/nginx/http.d/default.conf
+COPY docker/nginx/production.conf /etc/nginx/http.d/default.conf
 COPY docker/php/supervisord.conf /etc/supervisord.conf
 COPY --from=frontend /var/www/html/public/build public/build
 
@@ -60,6 +60,7 @@ RUN printf '%s\n' \
         'error_log = /proc/self/fd/2' \
         '' \
         '[www]' \
+        'listen = 127.0.0.1:9000' \
         'access.log = /proc/self/fd/2' \
         'catch_workers_output = yes' \
         'php_admin_flag[log_errors] = on' \

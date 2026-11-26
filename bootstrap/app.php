@@ -17,6 +17,10 @@ return Application::configure(basePath: dirname(__DIR__))
     ->withMiddleware(function (Middleware $middleware): void {
         $isUserDocumentSave = fn (Request $request): bool => $request->isMethod('PUT') && $request->is('library/*/document');
 
+        $middleware->trustProxies(
+            headers: Request::HEADER_X_FORWARDED_FOR | Request::HEADER_X_FORWARDED_HOST | Request::HEADER_X_FORWARDED_PROTO,
+        );
+
         $middleware->trimStrings(except: [$isUserDocumentSave]);
         $middleware->convertEmptyStringsToNull(except: [$isUserDocumentSave]);
         $middleware->web(append: [
