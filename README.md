@@ -169,7 +169,7 @@ O documento editado pode ser exportado em Texto, Markdown, HTML, PDF ou Word.
 - criação preguiçosa de `GuestUsage` e reserva transacional de quota;
 - adoção das extrações do navegador após login ou cadastro;
 - cadastro, login e logout por e-mail e senha;
-- verificação de e-mail em PT-BR;
+- acesso imediato à Biblioteca e ao Workspace após o cadastro local;
 - login com Google;
 - suporte a Microsoft/Outlook quando o provider estiver configurado;
 - proteção contra vínculo automático de conta social por igualdade de e-mail.
@@ -242,8 +242,6 @@ curtas e locks no banco.
 - props globais do Inertia expõem somente o nome do usuário para o header;
 - e-mail, IDs internos, identificadores sociais e tokens OAuth não são
   enviados como dados globais;
-- contas locais exigem confirmação de e-mail em rotas protegidas por
-  `verified`;
 - OAuth não persiste access token, refresh token ou ID token e não cria
   vínculo automático com conta local de mesmo e-mail;
 - o JSON do editor é validado por schema, tamanho, profundidade, nós e marks
@@ -254,7 +252,7 @@ curtas e locks no banco.
   `X-Frame-Options`.
 
 Essas medidas reduzem a superfície de exposição, mas não substituem a
-configuração correta de HTTPS, e-mail e credenciais no ambiente de execução.
+configuração correta de HTTPS e credenciais no ambiente de execução.
 
 ## Stack
 
@@ -363,11 +361,31 @@ MICROSOFT_TENANT_ID=common
 
 O botão Microsoft é exibido apenas quando sua configuração está completa.
 
+## Deploy em produção
+
+A configuração de produção foi preparada para uma VM Oracle Cloud Always Free
+com Ubuntu ARM64 e Docker Compose. Caddy recebe HTTP/HTTPS nas portas 80 e 443
+e encaminha as requisições para o web (Nginx e PHP-FPM). O worker Laravel
+consome a fila Redis e executa o `yt-dlp`. PostgreSQL, Redis, web e worker
+comunicam-se pela rede Docker. A aplicação usa o mailer interno `log`.
+
+No primeiro deploy, após preparar `.env.production` e a chave da aplicação:
+
+```bash
+docker compose --env-file .env.production -f docker-compose.production.yml build
+docker compose --env-file .env.production -f docker-compose.production.yml up -d --wait postgres redis
+docker compose --env-file .env.production -f docker-compose.production.yml run --rm --no-deps -T web php artisan migrate --force
+docker compose --env-file .env.production -f docker-compose.production.yml up -d --wait
+```
+
+O [guia de deploy na Oracle Cloud](docs/deployment-oracle.md) descreve a
+preparação da VM, HTTPS, OAuth, atualizações e backup/restore.
+
 ## E-mail local
 
-O desenvolvimento envia e-mails SMTP para o Mailpit. Links de confirmação
-aparecem em http://localhost:8025. As configurações locais usam
-`mailpit:1025`; não é necessário Gmail ou credenciais de e-mail.
+O Compose de desenvolvimento inclui Mailpit para testes de e-mail locais.
+A interface fica em http://localhost:8025 e o endereço SMTP interno é
+`mailpit:1025`.
 
 ## Exportações
 
