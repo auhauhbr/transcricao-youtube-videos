@@ -56,3 +56,19 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: docker compose build app
+      - name: Validate production Compose
+        env:
+          TRANSCREV_ENV_FILE: .env.production.example
+          DB_PASSWORD: compose-config-check
+        run: docker compose --env-file .env.production.example -f docker-compose.production.yml config --quiet
+      - name: Build production web and worker
+        run: |
+          docker build -f docker/php/Dockerfile --target web .
+          docker build -f docker/php/Dockerfile --target worker .
+      - name: Validate Caddy configuration
+        env:
+          TRANSCREV_ENV_FILE: .env.production.example
+          DB_PASSWORD: compose-config-check
+        run: >-
+          docker compose --env-file .env.production.example -f docker-compose.production.yml
+          run --rm --no-deps -T caddy caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
