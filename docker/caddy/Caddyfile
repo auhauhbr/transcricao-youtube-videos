@@ -1,0 +1,7 @@
+{$APP_DOMAIN} {
+	log {
+		output stdout
+	}
+
+	reverse_proxy web:8080
+}
